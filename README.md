@@ -29,7 +29,7 @@ NeuralHydrology has no tide dataset, so `src/prepare_data.py` converts the data 
   known for any future date
 - `ref_water_level` – Point Reyes water level (used in experiment 3)
 - the 6 weather variables (wind converted to u/v). Gaps are filled: interpolation up to 6 h, then the mean of the
-  other stations, then forward fill. `data/nh/env_missing_fraction.csv` lists how much was missing.
+  other stations, then forward fill. 
 
 Static attributes: lat, lon and distance from the Golden Gate.
 
