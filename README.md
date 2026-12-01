@@ -115,12 +115,7 @@ src/make_configs.py       writes the experiment configs in configs/
 src/harmonic_baseline.py  UTide baseline
 src/evaluate.py           metrics, figures, results/summary.md
 src/attributions.py       Integrated Gradients
-run_all.sh                full pipeline
-configs/                  NeuralHydrology configs
-basins/                   station lists
-runs/                     trained models (config, scaler, best-epoch weights, training log)
-results/                  metrics csvs, figures, summary.md, test_period_predictions.csv
-results/attributions/     Integrated Gradients results
+
 ```
 
 Metrics: RMSE, NSE, Pearson r, KGE, percent bias, and the timing and height error of high and low water.
