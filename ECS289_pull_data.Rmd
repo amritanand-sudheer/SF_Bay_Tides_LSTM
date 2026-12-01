@@ -1,0 +1,202 @@
+---
+title: "Untitled"
+author: "Gabriel Calistro"
+date: "2026-11-17"
+output: html_document
+---
+
+```{text}
+The purpose of this script is to pull NOAA tidal Station Data from their API with the help of the NOAAOceans R Package. 
+Claude LLM was used to create the NetCDF file formate because it is inherently difficult to write in R. 
+
+```
+
+```{r}
+#Load Packages
+
+library(dplyr)
+library(tidyr)
+library(tidyverse)
+library(readnoaa)
+library(sf)
+library(ggplot2)
+library(rnaturalearth)
+library(mapview)
+library(noaaoceans)
+library(purrr)
+library(ncdf4)
+
+```
+
+```{r}
+#All Data from Station
+
+#This was kind of an excessive way of doing it but I found it to be reliable and
+#and not fail. Could not pull data at 6-minute intervals without code failure. 
+#Had to pull yearly to prevent code error.
+
+station_ids <- c("9414290", "9414523", "9414750", "9414863",
+                 "9415102", "9415144",  "9415020" )
+
+variables <- c("hourly_height", "water_temperature", "air_pressure", "air_temperature", "wind")
+
+datums <- c("MLLW", NA, NA, NA, NA)
+
+intervals <- c(NA, "h","h","h", "h")
+
+start_time <- c("20130101", "20140101", "20150101", "20160101", "20170101", 
+                "20180101", "20190101", "20200101", "20210101", "20220101",
+                "20230101","20240101","20250101","20260101")
+
+end_time <- c("20131231", "20141231", "20151231", "20161231", "20171231", 
+                "20181231", "20191231", "20201231", "20211231", "20221231",
+                "20231231","20241231","20251231","20261123")
+
+#Pulled from API Over 10 times to obtain hourly tidal height information
+stations_stats <- function(station) {
+  query_coops_data(
+    station_id = station,
+    start_date = start,
+    end_date = end,
+#    data_product  = "hourly_height",
+   data_product  = variable,
+    datum        = datum,
+    units        = "metric",
+    interval     = interval,
+    time_zone    = "gmt"  )
+}
+
+results <- list() 
+
+#Loop to pull the Data together from the function created.
+for (i in seq_along(variables)){
+
+  variable = variables[[i]]
+  datum    = datums[[i]]
+  interval= intervals[[i]]
+
+  
+  yearly <- list()
+
+  for (y in seq_along(start_time)) {
+
+    start <- start_time[[y]]
+    end   <- end_time[[y]]
+
+    yearly[[y]] <- map(station_ids, possibly(stations_stats, NULL)) %>%
+      list_rbind()
+  }
+
+  results[[variable]] <- list_rbind(yearly)
+}  
+
+#Meta Data of Stations, e.g., Coordinates, names. 
+meta <- map(station_ids, possibly(\(id) query_metadata(station_id = id), NULL)) %>%
+          list_rbind() %>%
+            select(id, name, lat, lng)
+
+result_wide <- imap(results, function(df, name) {
+  df %>%
+    mutate(t = as.POSIXct(t, tz = "UTC")) %>%
+    rename_with(~ paste0(name, "_", .x), -c(station, t))   # v -> hourly_height_v
+}) %>%
+  reduce(full_join, by = c("station", "t"))
+
+#Join meta Data
+results_meta <- result_wide%>% left_join(meta, by = c("station" = "id"), relationship = "many-to-one")
+
+names(results_meta)[1] <- "time"
+
+results_meta <- results_meta %>% relocate(lng, .after = lat)
+
+```
+
+```{r}
+#Save Files
+
+write.csv(results_meta, "C:/Users/gabecali/Documents/ECS289_full_env_tides.csv", row.names = FALSE)
+
+write.csv(meta, "C:/Users/gabecali/Documents/ECS289_statio_meta.csv", row.names = FALSE)
+```
+
+```{r}
+#The Python Package NeuralHydrology used requires NetCDF for LSTM runs.
+#Creating NetCDF files are inherently difficult.
+#Out of precaution for proper data preparation the below code was taken from Claude LLM
+
+Sys.setenv(TZ = "UTC")
+
+dat <- results_meta |>
+  mutate(time = as.POSIXct(time, tz = "UTC"),
+         hourly_height_v     = as.numeric(hourly_height_v),
+         water_temperature_v = as.numeric(water_temperature_v),
+         air_pressure_v      = as.numeric(air_pressure_v),
+         air_temperature_v   = as.numeric(air_temperature_v),
+         wind_s              = as.numeric(wind_s),
+         wind_d              = as.numeric(wind_d),
+         wind_g              = as.numeric(wind_g)) |>
+  distinct(station, time, .keep_all = TRUE)
+
+# helper: grid of one variable, rows = time, columns = station
+grid_wide <- function(col) {
+  dat |>
+    select(time, station, all_of(col)) |>
+    pivot_wider(names_from = station, values_from = all_of(col)) |>
+    arrange(time)
+}
+
+wide <- grid_wide("hourly_height_v")
+
+# one lat/lon per station, in the same order as the grid columns
+stn <- dat |>
+  distinct(station, lat, lng) |>
+  slice(match(names(wide)[-1], station))
+
+stopifnot(nrow(stn) == ncol(wide) - 1, !anyNA(stn$lat))
+
+dim_t <- ncdim_def("time", "hours since 1970-01-01 00:00:00 UTC",
+                   as.numeric(wide$time) / 3600)
+dim_s <- ncdim_def("station", "NOAA CO-OPS station ID", as.numeric(stn$station))
+
+var_w     <- ncvar_def("water_level",  "m",     list(dim_t, dim_s), missval = -9999)
+var_temp  <- ncvar_def("water_temp",   "degC",  list(dim_t, dim_s), missval = -9999)
+var_press <- ncvar_def("air_pressure", "mb",    list(dim_t, dim_s), missval = -9999)
+var_atemp <- ncvar_def("air_temp",     "degC",  list(dim_t, dim_s), missval = -9999)
+var_wspd  <- ncvar_def("wind_speed",   "m s-1", list(dim_t, dim_s), missval = -9999)
+var_wdir  <- ncvar_def("wind_dir",     "degrees", list(dim_t, dim_s), missval = -9999)
+var_wgst  <- ncvar_def("wind_gust",    "m s-1", list(dim_t, dim_s), missval = -9999)
+var_lat   <- ncvar_def("lat", "degrees_north", dim_s)
+var_lon   <- ncvar_def("lon", "degrees_east",  dim_s)
+
+nc <- nc_create("C:/Users/gabecali/Documents/sf_bay_env_tides_2013_2026.nc",
+                list(var_w, var_temp, var_press, var_atemp,
+                     var_wspd, var_wdir, var_wgst, var_lat, var_lon))
+
+put <- function(v, col) ncvar_put(nc, v, as.matrix(grid_wide(col)[, -1]))
+put(var_w,     "hourly_height_v")
+put(var_temp,  "water_temperature_v")
+put(var_press, "air_pressure_v")
+put(var_atemp, "air_temperature_v")
+put(var_wspd,  "wind_s")
+put(var_wdir,  "wind_d")
+put(var_wgst,  "wind_g")
+ncvar_put(nc, var_lat, as.numeric(stn$lat))
+ncvar_put(nc, var_lon, as.numeric(stn$lng))
+
+ncatt_put(nc, "water_level", "datum", "MLLW")
+nc_close(nc)
+
+```
+
+
+```{r}
+#Confirm NetCDF Loaded Correctly. 
+
+nc <- nc_open("C:/Users/gabecali/Documents/sf_bay_tides_2013_2026.nc")
+print(nc)
+ncvar_get(nc, "station")
+ncvar_get(nc, "lat")
+nc_close(nc)
+
+
+```

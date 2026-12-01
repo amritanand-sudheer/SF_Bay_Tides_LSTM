@@ -1,0 +1,276 @@
+---
+title: "ECS289_Results Analysis"
+author: "Gabriel Calistro"
+date: "2026-11-28"
+output: html_document
+---
+
+```{text}
+This script is written to produce figures from test period predictions on the San Francisco Bay's water level with 4 different model types: LSTM with only Harmonics, LSTM with Weather Included, LSTM with 24hr context window and an LSTM with Weather and the 24hr window.
+
+```
+
+```{r}
+#Install Packages
+
+library(dplyr)
+library(tidyr)
+library(tidyverse)
+library(sf)
+library(ggplot2)
+library(patchwork)
+library(viridis)
+library(rnaturalearth)
+library(rnaturalearthdata)
+library(ggrepel)
+library(lubridate)
+
+```
+
+```{r}
+#Load Files
+setwd("C:/Users/gabecali/")
+
+predictions <- read.csv("Downloads/test_period_predictions.csv")%>%
+                mutate(station_name = str_remove(station_name, "\\s*\\(.*\\)$"))
+
+metrics <- read.csv("Downloads/metrics_env_comparison.csv")
+
+meta <- read.csv("Documents/ECS289_station_meta.csv")
+
+land <- ne_download(scale = 10, type = "land", category = "physical",
+                    returnclass = "sf")
+```
+
+```{r}
+#Map Area of Study Stations 
+
+map_crop <- c(xmin= -124, xmax= -121.245, ymin=37.35, ymax=38.25)
+land_crop <- land %>% st_crop(map_crop)
+
+stations <- st_as_sf(meta, coords = c("lng", "lat"), crs = 4326)
+
+metric_weather <- metrics %>% filter(weather == "True")
+
+```
+
+```{r fig.width=6, fig.height=6}
+
+sf::sf_use_s2(FALSE) 
+map <- ggplot()+
+          geom_sf(data = land_crop, color = "salmon4" , fill = "antiquewhite", size = .25)+
+          geom_sf(data = stations, shape=20, color = "blue4", size = 4)+
+          geom_label_repel(data = stations,
+                 aes(label = name, geometry = geometry),
+                 stat = "sf_coordinates",
+                 fill = alpha("white", 0.7),
+                 label.size = NA,
+                 size = 4.5,
+                 min.segment.length = 0)+            
+          coord_sf(
+                  xlim = c(-123.2, -121.43),
+                  ylim = c(37.39, 38.25),
+                  expand = FALSE,
+                  crs = 4326)+
+            theme_void()+
+                theme(legend.position = c(.9,.5), 
+                  panel.background = element_rect(fill = "lightcyan"),
+                  legend.background = element_rect(fill = "lightgray"),
+                  plot.margin = margin(t = 0, r = 0, b = 0, l = 0, unit = "pt"),
+                  panel.border = element_rect(color = "blue4", fill = NA, linewidth = 1.5))
+  
+
+map
+
+```
+```{r}
+#ggsave(filename = "C:/Users/gabecali/Documents/ECS289_map.png", plot = map, width = 7, height = 6, units = "in", dpi =500)
+```
+
+
+```{r}
+
+
+station_order <- c("Point Reyes", "San Francisco", "Richmond", "Alameda",
+                   "Redwood City", "Martinez-Amorco Pier", "Port Chicago")
+
+rmse_plot <- ggplot(metrics)+
+                  geom_point(aes(x=name, y = RMSE_cm, color = factor(method), shape = factor(weather)), 
+                             size = 4, position = position_jitter(width = 0.2, height = 0, seed = 50))+
+                  scale_x_discrete(limits = station_order)+
+                  scale_color_manual(values = c("LSTM" = "orange4", "LSTM + 24hr window" = "darkgreen"))+
+                  scale_shape_manual(values = c("Harmonics +Weather Input" = 16, "Harmonics Input" = 8))+
+                    theme_classic(base_size = 8)+
+                    theme(axis.text.x = element_blank(),
+                          axis.title.x = element_blank(),
+                          axis.ticks.x = element_blank(),
+                          plot.margin = margin(t = 0, r = 0, b = 50, l = 0, unit = "pt"),
+                          text = element_text(face = "bold"))+
+                    labs(x = NULL,
+                         y = "RMSE (cm)",
+                         color = "Model Type",
+                         shape = "Data Type")
+
+rmse_plot
+
+
+nse_plot <- ggplot(metrics)+
+                  geom_point(aes(x=name, y = NSE, color = factor(method), shape = factor(weather)), 
+                             size = 4, position = position_jitter(width = 0.2, height = 0, seed = 50))+
+                  scale_x_discrete(limits = station_order, guide = guide_axis(angle = 20))+
+                  scale_color_manual(values = c("LSTM" = "orange4", "LSTM + 24hr window" = "darkgreen"))+
+                  scale_shape_manual(values = c("Harmonics +Weather Input" = 16, "Harmonics Input" = 8))+
+                    theme_classic(base_size = 8)+
+                    theme(text = element_text(face = "bold"))+
+                    labs(x = "Water Level Stations (Farthest to Closest Inland)",
+                         y = "NSE",
+                         color = "Model Type",
+                         shape = "Data Type")
+
+nse_plot
+
+```
+```{r fig.width=6.4, fig.height=8.25}
+
+figure_metrics <- rmse_plot / nse_plot +
+                    plot_annotation(title = "Model Performance Metrics",
+                                theme = theme(plot.title = element_text(hjust = 0.5)))+
+                    plot_layout(guides = "collect",
+                                axes = "collect_x",
+                                axis_titles = "collect_x")&
+                    guides(shape = guide_legend(nrow = 2, byrow = TRUE),
+                           color = guide_legend(nrow = 2, byrow = TRUE)) &
+                    theme(
+                          plot.title    = element_text(size = 14, hjust = 0.5),
+                          axis.title    = element_text(size = 12),
+                          axis.text     = element_text(size = 10),
+                          legend.title  = element_text(size = 10),
+                          legend.text   = element_text(size = 10),
+                          legend.position = "bottom")
+
+figure_metrics
+
+```
+```{r}
+ggsave(filename = "C:/Users/gabecali/Documents/ECS289_metrics.png", plot = figure_metrics, width = 6.4, height = 8.25, units = "in", dpi = 300)
+
+```
+
+
+```{r fig.width=14, fig.height=20}
+
+pred_long <- predictions %>% 
+                select(!c(harmonic, harmonic_persist24))%>%
+                pivot_longer(
+                  cols = c(observed, lstm_astro, lstm_astro_weather, lstm_lag24, lstm_lag24_weather),
+                  names_to = "series",
+                  values_to = "value")%>%
+                mutate(timestamp = ymd_hms(date)) %>%
+                #It was to long of a test series to have in one figure. For this
+                #I am limiting to the last week. 
+                filter(timestamp >= ymd_hms("2026-10-24 00:00:00"))
+
+
+time_list <- list()
+
+#Ordered by Most Oceanward to Inland)
+station_order <- c("Point Reyes", "San Francisco", "Richmond", "Alameda",
+                   "Redwood City", "Martinez-Amorco Pier", "Port Chicago")
+
+
+```
+
+```{r fig.width=7, fig.height=9}
+
+#Loop to process test data for individual stations 
+
+for (i in station_order) {
+  
+time_list[[i]] <- pred_long %>% 
+                filter(station_name == i) %>% 
+                  ggplot()+
+                  geom_line(aes(x=timestamp, y= value, color = series), size = .5)+
+                    scale_x_datetime(
+                      date_breaks = "1 day",
+                      date_labels = "%b %d")+
+                    scale_color_manual(name = "Model Version",
+                                        values = c("observed" = "black", 
+                                                "lstm_astro" = "darkgreen",
+                                                "lstm_astro_weather" = "purple4", 
+                                                "lstm_lag24" = "orange4",
+                                                "lstm_lag24_weather" = "yellow4"),
+                                        labels = c("observed" = "Observed", 
+                                                "lstm_astro" = "LSTM",
+                                                "lstm_astro_weather" = "LSTM + Weather", 
+                                                "lstm_lag24" = "LSTM + 24hr window",
+                                                "lstm_lag24_weather" = "LSTM + Weather + 24hr window"))+
+                   theme_classic(base_size = 10)+
+                   labs(title = paste0("Station ", i ),
+                        y = "Tidal Flucuation Based \n on Historical Datum (m)",
+                        x = "Date",
+                        color = "Model Version")+
+                   theme(plot.title = element_text(hjust = 0.5),
+                         plot.margin = margin(t = 0, r =0, b = 0, l = 0, unit = "pt"),
+                         axis.title.y = element_text(size = 7))
+
+
+print(time_list[[i]])
+
+time_list[[i]] <- time_list[[i]]
+
+}
+
+#Combining Station Data into 1 Composite Plot
+station_series <- wrap_plots(time_list, ncol = 1, guides = "collect", axes = "collect_x")+
+                    plot_annotation(title = "NOAA Station Observed Water Level Change Compared to Model Prediction",
+                                    theme = theme(plot.title = element_text(hjust = 0.5, size = 14)))&
+                    theme(legend.position = "bottom",
+                          legend.text = element_text(size = 9))&
+                  guides(shape = guide_legend(nrow = 2, byrow = TRUE),
+                         color = guide_legend(nrow = 2, byrow = TRUE))
+
+station_series
+
+```
+```{r}
+
+ggsave(filename = "C:/Users/gabecali/Documents/ECS289_timeseries.png", plot = station_series, width = 7, height =9, units = "in", dpi = 500)
+
+```
+
+```{r}
+#Metrics Used to Calculate Differences in Performances of LSTM Model Versions
+
+change_metrics <- metrics %>%
+                    group_by(method, name)%>%
+                    arrange(weather, .by_group = TRUE)%>%
+                    summarize(rmse_diff  = diff(RMSE_cm),
+                              rmse_perc_chang = diff(RMSE_cm) / first(RMSE_cm) * 100,
+                              nse_diff  = -diff(NSE),
+                              nse_perc_chang = -diff(NSE) / first(NSE) * 100,
+                              .groups = "drop")
+                    
+overal_change_metric <- metrics%>%
+                    group_by(weather, method)%>%
+                    summarise(mean_rmse = mean(RMSE_cm),
+                              mean_nse = mean(NSE),
+                              .groups = "drop")
+
+w_overal_diff_metrics <- overal_change_metric%>%
+                        group_by(weather)%>%
+                        summarize(diff_mean_rmse  = diff(mean_rmse),
+                              diff_rmse_perc_chang = diff(mean_rmse) / first(mean_rmse) * 100,
+                              diff_mean_nse  = diff(mean_nse),
+                              diff_nse_perc_chang = diff(mean_nse) / first(mean_nse) * 100,
+                              .groups = "drop")
+
+m_overal_diff_metrics <- overal_change_metric%>%
+                        group_by(method)%>%
+                        summarize(diff_mean_rmse  = diff(mean_rmse),
+                              diff_rmse_perc_chang = diff(mean_rmse) / first(mean_rmse) * 100,
+                              diff_mean_nse  = diff(mean_nse),
+                              diff_nse_perc_chang = diff(mean_nse) / first(mean_nse) * 100,
+                              .groups = "drop")
+
+
+```
